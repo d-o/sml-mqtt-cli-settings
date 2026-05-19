@@ -1,0 +1,40 @@
+# Copyright (c) 2026 Dean Sellers (dean@sellers.id.au)
+# SPDX-License-Identifier: MIT
+#
+# Twister test descriptor for sml-mqtt-cli-settings.
+#
+# Phase 0 — smoke only:
+#   libraries.sml_mqtt_cli_settings.smoke (qemu_riscv32)
+#     Verifies the module's Kconfig is reachable, the static settings
+#     handler links, and settings_subsys_init() returns 0.
+#
+#     west twister -T sml-mqtt-cli-settings/tests -p qemu_riscv32 \
+#       --inline-logs \
+#       -x "ZEPHYR_MODULES=$PWD/boost-sml;$PWD/sml-mqtt-cli;$PWD/sml-mqtt-cli-settings" \
+#       -O .outputs/twister-out
+
+tests:
+  libraries.sml_mqtt_cli_settings.smoke:
+    harness: ztest
+    harness_config:
+      type: one_line
+      regex:
+        - "PROJECT EXECUTION SUCCESSFUL"
+    platform_allow: qemu_riscv32
+    tags: mqtt sml settings ztest
+    timeout: 60
+    min_ram: 32
+
+  # Hardware smoke. Build-only here; run manually with the workflow
+  # documented in boards/esp32s3_devkitc_procpu.conf. Exercises the same
+  # test suite but against the real NVS backend instead of SETTINGS_NONE.
+  libraries.sml_mqtt_cli_settings.hw_nvs:
+    harness: ztest
+    harness_config:
+      type: one_line
+      regex:
+        - "PROJECT EXECUTION SUCCESSFUL"
+    platform_allow: esp32s3_devkitc/esp32s3/procpu
+    tags: mqtt sml settings ztest hw nvs
+    timeout: 120
+    build_only: true

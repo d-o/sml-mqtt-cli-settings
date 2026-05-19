@@ -1,0 +1,105 @@
+# Copyright (c) 2026 Dean Sellers (dean@sellers.id.au)
+# SPDX-License-Identifier: MIT
+
+config LIB_SML_MQTT_CLI_SETTINGS
+    bool "Settings-API bridge for sml-mqtt-cli"
+    default n
+    depends on LIB_SML_MQTT_CLI && SETTINGS
+    help
+      Expose sml-mqtt-cli configuration and runtime state via the Zephyr
+      Settings API. Writable keys (broker host/port, client_id, persistent
+      subscriptions) stage into a shadow on h_set and are committed via the
+      reload-policy hook in h_commit. Read-only keys (build info, current
+      connection state) are served via h_get only.
+
+if LIB_SML_MQTT_CLI_SETTINGS
+
+module = SML_MQTT_CLI_SETTINGS
+module-str = sml_mqtt_cli_settings
+source "subsys/logging/Kconfig.template.log_config"
+
+config SML_MQTT_CLI_SETTINGS_MAX_HOST_LEN
+    int "Maximum broker hostname length stored in settings"
+    default 256
+    range 16 512
+    help
+      Size of the static buffer used for the mqtt/cfg/host shadow value
+      (including null terminator). Decoupled from CONFIG_SML_MQTT_CLI_MAX_HOSTNAME_LEN
+      so persisted-host storage works in builds that don't enable MQTT_LIB_TLS.
+
+config SML_MQTT_CLI_SETTINGS_PERSISTENT_SUBS
+    bool "Persist MQTT subscriptions across reboots"
+    default y
+    help
+      Persist a small table of (topic, qos) subscriptions in settings so
+      the application can re-subscribe automatically on connect. Disabling
+      this removes the subs shadow array and the indexed subs handler entirely.
+
+config SML_MQTT_CLI_SETTINGS_MAX_PERSIST_SUBS
+    int "Max persisted subscriptions"
+    default 4
+    depends on SML_MQTT_CLI_SETTINGS_PERSISTENT_SUBS
+    range 1 64
+    help
+      Number of (topic, qos) slots reserved in the persistent-subs shadow.
+      Each slot consumes CONFIG_SML_MQTT_CLI_MAX_TOPIC_LEN bytes plus a few
+      metadata bytes. Cannot exceed CONFIG_SML_MQTT_CLI_MAX_SUBSCRIPTIONS.
+
+config SML_MQTT_CLI_SETTINGS_RUNTIME_STATE
+    bool "Expose connection state via mqtt/state/*"
+    default y
+    help
+      Implement h_get for mqtt/state/conn so applications and shell tooling
+      can read the current SM state ("disconnected", "connecting", "connected")
+      via settings_runtime_get(). Cheap (no extra storage, just a getter).
+
+config SML_MQTT_CLI_SETTINGS_BUILD_INFO
+    bool "Expose build/identity info via mqtt/info/*"
+    default y
+    help
+      Implement h_get for mqtt/info/* (version, enabled QoS, buffer sizes).
+      These keys are never persisted; they exist only for introspection.
+
+config SML_MQTT_CLI_SETTINGS_RELOAD_COOKIE
+    bool "Honour mqtt/sys/reload cookie writes"
+    default y
+    help
+      When enabled, writing the magic cookie 0xA5A5A5A5 to mqtt/sys/reload
+      forces a hot reload at the next h_commit regardless of the installed
+      reload policy. Useful for shell- or OTA-driven reloads.
+
+config SML_MQTT_CLI_SETTINGS_RELOAD_COOKIE
+    bool "Honour mqtt/sys/reload cookie writes"
+    default y
+    help
+      When enabled, writing the magic cookie SML_MQTT_SETTINGS_RELOAD_COOKIE
+      (0xA5A5A5A5) to mqtt/sys/reload from any source (shell, OTA, app)
+      sets a force-reload flag that is honoured at the next h_commit
+      regardless of the installed reload policy. The cookie value is
+      never persisted via h_export.
+
+config SML_MQTT_CLI_SETTINGS_AUTO_HOT_RELOAD
+    bool "Drive disconnect/init/connect on hot-reload"
+    default n
+    depends on SML_MQTT_CLI_SETTINGS_RUNTIME_STATE
+    help
+      When enabled, the reload pipeline's hot_reload action drives the
+      bound client through disconnect -> init (if client_id/use_tls
+      changed) -> connect using the freshly-committed shadow values.
+      When disabled (default), hot_reload still fires the policy
+      callback but performs no network operations, leaving the running
+      session untouched. Required for managed-mode helpers and any
+      consumer that wants policy decisions to take effect immediately.
+
+config SML_MQTT_CLI_SETTINGS_MANAGED
+    bool "Build managed-mode helper (auto-connect / auto-resubscribe)"
+    default n
+    depends on SML_MQTT_CLI_SETTINGS_RUNTIME_STATE
+    help
+      Compile the optional mqtt_settings_managed helper, which owns the
+      load -> init -> connect -> resubscribe lifecycle so the application
+      only needs to call a single run() method. Requires RUNTIME_STATE
+      because the helper reuses the bind/get_bound_client infrastructure
+      that the runtime-state TU owns.
+
+endif # LIB_SML_MQTT_CLI_SETTINGS

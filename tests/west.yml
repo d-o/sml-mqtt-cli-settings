@@ -1,0 +1,39 @@
+# Copyright (c) 2026 Dean Sellers (dean@sellers.id.au)
+# SPDX-License-Identifier: MIT
+#
+# West manifest used by the GitHub Actions CI (and reusable for local
+# development). The manifest is not the active source of truth in CI —
+# the workflow calls `west init -m zephyr` directly so the runner does
+# not depend on this repo being reachable as a remote. Instead the
+# manifest is hashed into the cache key so a Zephyr or boost-sml
+# revision bump invalidates the cache automatically.
+
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  defaults:
+    remote: zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.3-branch
+      clone-depth: 1
+      west-commands: scripts/west-commands.yml
+
+    - name: boost-sml
+      url: https://github.com/d-o/sml.git
+      revision: zephyr_module
+
+    - name: sml-mqtt-cli
+      url: https://github.com/d-o/sml-mqtt-cli.git
+      revision: main
+
+    - name: sml-mqtt-cli-settings
+      url: https://github.com/d-o/sml-mqtt-cli-settings.git
+      revision: main
+
+  self:
+    path: app

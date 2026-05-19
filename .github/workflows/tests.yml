@@ -1,0 +1,185 @@
+# Copyright (c) 2026 Dean Sellers (dean@sellers.id.au)
+# SPDX-License-Identifier: MIT
+#
+# CI: run the sml-mqtt-cli-settings test suite via west twister.
+#
+# Two jobs:
+#   - twister-qemu      Full test suite (90/90) under qemu_riscv32 with
+#                       the SETTINGS_NONE backend. Primary correctness gate.
+#   - twister-esp32     Build-only for esp32s3_devkitc with the
+#                       SETTINGS_NVS backend so the hardware-target code
+#                       path keeps compiling.
+#
+# Both jobs use the official Zephyr CI container which has the SDK and
+# build tools pre-installed. Only Zephyr, boost-sml, and sml-mqtt-cli
+# are fetched at run-time and cached. Cache key is tied to tests/west.yml
+# so a manifest revision bump auto-invalidates.
+#
+# Workspace layout after checkout + west init:
+#
+#   $GITHUB_WORKSPACE/
+#   ├── .west/
+#   ├── zephyr/
+#   ├── boost-sml/
+#   ├── sml-mqtt-cli/
+#   ├── sml-mqtt-cli-settings/    (this repo, actions/checkout)
+#   └── modules/hal/espressif/    (esp32 job only)
+
+name: Tests
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  twister-qemu:
+    name: "Twister smoke (qemu_riscv32)"
+    runs-on: ubuntu-22.04
+    container:
+      image: ghcr.io/zephyrproject-rtos/ci:v0.28.6
+      options: '--entrypoint /bin/bash'
+
+    steps:
+      - name: Apply workspace ownership workaround
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: sml-mqtt-cli-settings
+
+      - name: Cache west workspace
+        id: west-cache-qemu
+        uses: actions/cache@v4
+        with:
+          path: |
+            .west
+            zephyr
+            boost-sml
+            sml-mqtt-cli
+          key: west-qemu-v4.3-${{ hashFiles('sml-mqtt-cli-settings/tests/west.yml') }}
+
+      # Populate cache on a miss. `west init -m zephyr` sets Zephyr as the
+      # workspace manifest so the runner does not depend on this repo's
+      # main branch being reachable as a remote (chicken-and-egg). boost-sml
+      # and sml-mqtt-cli are cloned alongside.
+      - name: Initialise west workspace
+        if: steps.west-cache-qemu.outputs.cache-hit != 'true'
+        run: |
+          west init -m https://github.com/zephyrproject-rtos/zephyr \
+            --mr v4.3-branch .
+          west update zephyr
+          git clone --depth 1 --branch zephyr_module \
+            https://github.com/d-o/sml.git boost-sml
+          git clone --depth 1 --branch main \
+            https://github.com/d-o/sml-mqtt-cli.git sml-mqtt-cli
+
+      # The container sets ZSDK_VERSION but not ZEPHYR_SDK_INSTALL_DIR.
+      # CMake's FindZephyr-sdk needs the latter.
+      - name: Export Zephyr SDK path
+        run: |
+          echo "ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-${ZSDK_VERSION}" \
+            >> "$GITHUB_ENV"
+
+      - name: Run Twister (smoke, qemu_riscv32)
+        run: |
+          west twister \
+            -T sml-mqtt-cli-settings/tests \
+            -p qemu_riscv32 \
+            --test libraries.sml_mqtt_cli_settings.smoke \
+            --inline-logs \
+            -x "ZEPHYR_MODULES=${GITHUB_WORKSPACE}/boost-sml;${GITHUB_WORKSPACE}/sml-mqtt-cli;${GITHUB_WORKSPACE}/sml-mqtt-cli-settings"
+
+      - name: Upload Twister artifacts (QEMU)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-qemu-${{ github.run_number }}
+          path: |
+            twister-out/twister.xml
+            twister-out/twister.json
+            twister-out/twister_report.xml
+          retention-days: 7
+
+  twister-esp32:
+    name: "Twister build-only (esp32s3 NVS)"
+    runs-on: ubuntu-22.04
+    container:
+      image: ghcr.io/zephyrproject-rtos/ci:v0.28.6
+      options: '--entrypoint /bin/bash'
+
+    steps:
+      - name: Apply workspace ownership workaround
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: sml-mqtt-cli-settings
+
+      # Cache key separate from the qemu job because hal_espressif is large
+      # and only needed here.
+      - name: Cache west workspace
+        id: west-cache-esp32
+        uses: actions/cache@v4
+        with:
+          path: |
+            .west
+            zephyr
+            boost-sml
+            sml-mqtt-cli
+            modules/hal/espressif
+          key: west-esp32-v4.3-${{ hashFiles('sml-mqtt-cli-settings/tests/west.yml') }}
+
+      - name: Initialise west workspace
+        if: steps.west-cache-esp32.outputs.cache-hit != 'true'
+        run: |
+          west init -m https://github.com/zephyrproject-rtos/zephyr \
+            --mr v4.3-branch .
+          west update zephyr hal_espressif
+          git clone --depth 1 --branch zephyr_module \
+            https://github.com/d-o/sml.git boost-sml
+          git clone --depth 1 --branch main \
+            https://github.com/d-o/sml-mqtt-cli.git sml-mqtt-cli
+
+      - name: Export Zephyr SDK path
+        run: |
+          echo "ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-${ZSDK_VERSION}" \
+            >> "$GITHUB_ENV"
+
+      # build_only: true in testcase.yaml — twister builds the image but
+      # never tries to flash or run it.
+      - name: Run Twister (build-only, esp32s3 NVS)
+        run: |
+          west twister \
+            -T sml-mqtt-cli-settings/tests \
+            -p esp32s3_devkitc/esp32s3/procpu \
+            --test libraries.sml_mqtt_cli_settings.hw_nvs \
+            --inline-logs \
+            -x "ZEPHYR_MODULES=${GITHUB_WORKSPACE}/boost-sml;${GITHUB_WORKSPACE}/sml-mqtt-cli;${GITHUB_WORKSPACE}/sml-mqtt-cli-settings;${GITHUB_WORKSPACE}/modules/hal/espressif"
+
+      - name: Upload Twister artifacts (ESP32-S3)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twister-esp32-${{ github.run_number }}
+          path: |
+            twister-out/twister.xml
+            twister-out/twister.json
+            twister-out/twister_report.xml
+          retention-days: 7

@@ -1,0 +1,21 @@
+/*
+ * Copyright (c) 2026 Dean Sellers (dean@sellers.id.au)
+ * SPDX-License-Identifier: MIT
+ *
+ * Redirect the Zephyr console from uart0 (GPIO43/44 -> USB-UART bridge
+ * -> ttyUSB0) to the built-in USB-JTAG CDC-ACM interface (ttyACM0) so
+ * test output is visible on a single USB cable without needing the
+ * separate UART bridge port. Matches the convention used in
+ * sml-mqtt-cli/tests/boards/esp32s3_devkitc_procpu.overlay.
+ */
+
+&usb_serial {
+	status = "okay";
+};
+
+/ {
+	chosen {
+		zephyr,console = &usb_serial;
+		zephyr,shell-uart = &usb_serial;
+	};
+};
